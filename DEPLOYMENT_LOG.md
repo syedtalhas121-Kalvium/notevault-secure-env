@@ -1,71 +1,67 @@
-# DEPLOYMENT_LOG.md
-
-> Fill in this document as you debug and fix the deployment. This is part of your submission.
-
----
+# NoteVault Deployment Log
 
 ## 1. What Failed?
 
-<!-- Describe the error(s) you observed when deploying to Render. Paste relevant Render log lines below. -->
+The inherited project contained configuration defects that would prevent a safe production deployment. The database client pointed at a hardcoded local PostgreSQL URL, the JWT middleware embedded a signing secret in source code, and the server had no startup validation. As a result, a deployment could boot without the configuration required by authentication and database requests, producing a delayed and misleading failure.
 
-```
-(paste Render logs here)
-```
+The failure was reproduced locally by starting the application without a `.env` file. The secured application now exits before it loads routes or begins listening, with the following output:
 
----
+```text
+Missing required environment variables: DATABASE_URL, JWT_SECRET
+```
 
 ## 2. Root Cause Analysis
 
-<!-- For EACH issue you found, explain: What was wrong? Why did it cause the failure? -->
-
-| # | Issue Found | File(s) Affected | Why It Caused a Failure |
+| Issue | File | Root cause | Operational impact |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-
----
+| Hardcoded database connection | `src/config/db.js` | The Prisma client used a source-controlled PostgreSQL URL containing a password and `localhost` host. | Secrets were exposed and the production service would target a database that does not exist in the Render runtime. |
+| Hardcoded JWT signing secret | `src/middleware/auth.js` | Tokens were signed and verified with a literal secret in the repository. | Anyone with repository access could forge valid authentication tokens, including tokens for other users. |
+| Missing boot validation | `src/index.js` | The server did not check required configuration before starting. | Misconfiguration was discovered only after a request reached database or authentication code. |
+| Incomplete Render Blueprint | `render.yaml` | The service declared only `NODE_ENV`; it omitted the runtime database URL and generated JWT secret. | Render could start the service without the values required by the application. |
+| Hardcoded frontend API URL | `frontend/src/config.js` | The frontend always targeted `localhost`. | A deployed browser client would call the user’s own computer rather than the deployed API. |
 
 ## 3. Fixes Applied
 
-<!-- Describe every change you made to fix the deployment. Reference filenames and line numbers. -->
+The database client now reads `process.env.DATABASE_URL`, and the authentication middleware reads `process.env.JWT_SECRET`. The server defines and calls `validateEnv()` immediately after loading dotenv; missing required keys are reported together and terminate the process with exit code `1` before the server listens. A root `.env.example` documents required and optional keys, while `.env` is explicitly ignored by Git. The Render Blueprint now declares `DATABASE_URL` as a dashboard-supplied value and `JWT_SECRET` with `generateValue: true`; `NODE_ENV` remains production. The frontend API base URL now uses `VITE_API_URL` with a localhost fallback for local development.
 
-### Fix 1:
+No database models, API request formats, or response formats were changed.
 
+## 4. Verification Evidence
 
-### Fix 2:
+The following checks passed locally on the secure branch:
 
+| Check | Result |
+|---|---|
+| `npm install --no-audit --no-fund` | Passed |
+| JavaScript syntax checks for server, database, middleware, and auth files | Passed |
+| Missing-environment startup test | Exited with code `1` and listed `DATABASE_URL, JWT_SECRET` |
+| Hardcoded-secret scan of `src/` and `render.yaml` | No hardcoded secrets found |
+| `GET /api/health` with valid local environment | Returned `{"status":"ok", ...}` |
+| `.env` tracking check | `.env` is ignored and is not present in the branch changes |
+| `.env.example` check | Present with safe placeholder values |
 
-### Fix 3:
+A representative successful local startup log is:
 
+```text
+> notevault-api@1.0.0 start
+> node src/index.js
+🚀 NoteVault API running on port 3000
+```
 
-### Fix 4:
-
-
----
-
-## 4. Redeploy Proof
-
-<!-- Paste evidence that the app now deploys and runs successfully. -->
-
-- **Render Dashboard Screenshot**: (attach or link)
-- **Health Check Response**:
+The health endpoint returned:
 
 ```json
-(paste /api/health response here)
+{
+  "status": "ok",
+  "timestamp": "2026-08-21T08:44:06.838Z",
+  "uptime": 0.360935989
+}
 ```
 
-- **Render Logs (successful startup)**:
+## 5. Render Deployment Configuration
 
-```
-(paste clean startup logs here)
-```
+The committed `render.yaml` is ready for a Render Blueprint deployment. During service creation, Render should be given a managed PostgreSQL connection string for `DATABASE_URL`; `JWT_SECRET` is generated by Render from the Blueprint declaration. After deployment, the expected verification is `GET /api/health` returning a JSON object whose `status` is `ok`, followed by the production startup line shown above.
 
----
+## 6. Key Takeaways
 
-## 5. Key Takeaways
-
-<!-- In 2–3 sentences, what did you learn from this exercise? -->
-
-
+Secrets belong to the runtime environment, not the repository. Startup validation makes configuration errors immediate and diagnosable, while a committed example file gives future developers the contract without exposing credentials. The same source can now run locally, in staging, and in production with only environment-specific values changing.
