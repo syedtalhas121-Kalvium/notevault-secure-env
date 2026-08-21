@@ -2,6 +2,19 @@
 // NoteVault API — Express Server Entry Point
 
 require("dotenv").config();
+
+function validateEnv() {
+  const required = ["DATABASE_URL", "JWT_SECRET"];
+  const missing = required.filter((key) => !process.env[key]);
+
+  if (missing.length > 0) {
+    console.error(`Missing required environment variables: ${missing.join(", ")}`);
+    process.exit(1);
+  }
+}
+
+validateEnv();
+
 const express = require("express");
 const cors = require("cors");
 
@@ -12,15 +25,6 @@ const healthRoutes = require("./routes/health");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-
-// ============================================================
-// BUG: There is NO validateEnv() function here.
-// The server starts WITHOUT checking if critical environment
-// variables (DATABASE_URL, JWT_SECRET) are defined.
-// In production, this means the app boots, seems "fine",
-// and then crashes on the FIRST database or auth request —
-// making it much harder to debug than a clean startup error.
-// ============================================================
 
 // Middleware
 app.use(cors());

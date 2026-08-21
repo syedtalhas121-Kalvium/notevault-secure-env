@@ -3,14 +3,7 @@
 
 const jwt = require("jsonwebtoken");
 
-// ============================================================
-// BUG: The JWT secret is HARDCODED. In production, this means:
-//   1. Anyone who reads the source code knows the secret.
-//   2. Tokens signed locally won't match if the prod secret
-//      is different (or missing entirely).
-// ============================================================
-
-const JWT_SECRET = "super-secret-key-123";
+const JWT_SECRET = process.env.JWT_SECRET;
 
 const authenticate = (req, res, next) => {
   try {
